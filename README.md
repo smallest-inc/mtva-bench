@@ -262,7 +262,9 @@ mtva-bench leaderboard
 ```
 
 - **Resuming.** Every stage saves as it goes, so an interrupted run picks up where it stopped
-  and never pays twice for the same call.
+  and never pays twice for the same call. The latency test checks the recorded caller turns,
+  seed, rendered prompt, tools and scenario inputs before reusing each replay. Older replays
+  missing these checks run again on the next latency test.
 - **Batch judging.** `--batch` judges through the provider's batch API at half the price.
 - **Cost.** `mtva-bench cost` reads a price file you write: US dollars per million tokens for
   each run's input, cached input, cache writes and output. Prices change, so the file is not

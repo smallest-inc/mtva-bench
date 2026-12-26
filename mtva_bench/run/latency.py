@@ -21,8 +21,8 @@ from pathlib import Path
 from mtva_bench.config import Benchmark, ConfigError, ModelSpec, stable_hash
 from mtva_bench.data import Bundle, Scenario
 from mtva_bench.llm.client import LLM
-from mtva_bench.run.evaluate import conversation_hash
 from mtva_bench.run.score import Summary
+from mtva_bench.run.stages import scenario_inputs
 from mtva_bench.run.store import RunStore, StoredConversation, stem, write_atomic
 from mtva_bench.scoring.latency import Speed, speed
 from mtva_bench.simulate.replay import replay
@@ -99,22 +99,27 @@ async def latency_stage(
     guide = bundle.voice_guide if benchmark.data.voice_guide else None
     simulation = benchmark.simulation
 
-    def inputs(reference: StoredConversation) -> dict[str, str]:
-        return {
+    inputs = {
+        key: {
             "model": spec.hash(),
-            "reference": conversation_hash(reference),
+            "reference": stable_hash(
+                reference.conversation.model_dump(mode="json", include={"caller_turns"})
+            ),
             "max_reply_tokens": str(simulation.max_reply_tokens),
-            "voice_guide": stable_hash(guide),
+            "seed": str(simulation.seed),
             "replay": REPLAY_VERSION,
+            **scenario_inputs(bundle, scenario, guide),
         }
+        for key, (scenario, reference) in picked.items()
+    }
 
-    def current(key: str, reference: StoredConversation) -> StoredConversation | None:
+    def current(key: str) -> StoredConversation | None:
         saved = store.conversation(key)
-        if saved is None or saved.inputs != inputs(reference):
+        if saved is None or saved.inputs != inputs[key]:
             return None
         return saved if saved.conversation.end_reason != "error" else None
 
-    todo = [key for key, (_, reference) in picked.items() if current(key, reference) is None]
+    todo = [key for key in picked if current(key) is None]
     on_start(len(todo))
     with store.lock():
         for key in todo:
@@ -129,10 +134,10 @@ async def latency_stage(
                 seed=simulation.seed,
                 max_reply_tokens=simulation.max_reply_tokens,
             )
-            saved = StoredConversation(inputs=inputs(reference), conversation=conversation)
+            saved = StoredConversation(inputs=inputs[key], conversation=conversation)
             store.save_conversation(saved)
             on_done(saved)
-    replays = [current(key, reference) for key, (_, reference) in picked.items()]
+    replays = [current(key) for key in picked]
     done = [saved.conversation for saved in replays if saved is not None]
     result = LatencyResult(
         model=spec.name,

@@ -104,6 +104,15 @@ def select_scenarios(bundle: Bundle, config: RunConfig) -> list[Scenario]:
     return sorted(picked, key=lambda scenario: scenario.scenario_id)
 
 
+def scenario_inputs(bundle: Bundle, scenario: Scenario, guide: str | None) -> dict[str, str]:
+    agent = bundle.agent(scenario)
+    return {
+        "agent": stable_hash(agent.model_dump(mode="json", include=SIMULATED_AGENT)),
+        "scenario": stable_hash(scenario.model_dump(mode="json", exclude=UNSIMULATED_SCENARIO)),
+        "system_prompt": stable_hash(system_prompt(agent, scenario, guide)),
+    }
+
+
 def plan(bundle: Bundle, config: RunConfig) -> list[Rollout]:
     simulation = config.benchmark.simulation
     guide = bundle.voice_guide if config.benchmark.data.voice_guide else None
@@ -118,13 +127,7 @@ def plan(bundle: Bundle, config: RunConfig) -> list[Rollout]:
     }
     rollouts = []
     for scenario in select_scenarios(bundle, config):
-        agent = bundle.agent(scenario)
-        inputs = {
-            **shared,
-            "agent": stable_hash(agent.model_dump(mode="json", include=SIMULATED_AGENT)),
-            "scenario": stable_hash(scenario.model_dump(mode="json", exclude=UNSIMULATED_SCENARIO)),
-            "system_prompt": stable_hash(system_prompt(agent, scenario, guide)),
-        }
+        inputs = {**shared, **scenario_inputs(bundle, scenario, guide)}
         rollouts += [Rollout(scenario, k, inputs) for k in range(simulation.rollouts)]
     return rollouts
 

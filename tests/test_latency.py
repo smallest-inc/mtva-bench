@@ -11,7 +11,7 @@ from mtva_bench.run.latency import check_scored, latency_dir, latency_stage, scr
 from mtva_bench.run.score import score_stage
 from mtva_bench.scoring.latency import speed
 from mtva_bench.simulate.types import Conversation, ModelCall
-from tests.test_run import make_bundle, make_config
+from tests.test_run import make_bundle, make_config, with_simulation
 
 LINES = ("I need to move my visit.", "Friday works.", "Thanks, bye.")
 
@@ -75,6 +75,42 @@ async def test_the_same_recorded_calls_are_replayed_for_any_model(tmp_path: Path
         tmp_path / "runs",
     )
     assert again.requests == []
+
+
+@pytest.mark.parametrize("change", ["seed", "prompt", "world", "script"])
+async def test_latency_replays_changed_inputs(tmp_path: Path, change: str) -> None:
+    bundle = make_bundle(tmp_path)
+    config = make_config(tmp_path)
+    await simulate_stage(config, bundle, FakeLLM(lambda _: "Hello."), FakeLLM(recorded_caller))
+    runs = tmp_path / "runs"
+    await latency_stage(
+        config.model,
+        config.benchmark,
+        bundle,
+        FakeLLM(lambda _: "Hi."),
+        config.run_dir,
+        "test",
+        runs,
+    )
+
+    store = RunStore(config.run_dir)
+    [(scenario, reference)] = scripts(bundle, store).values()
+    if change == "seed":
+        config = with_simulation(config, seed=config.benchmark.simulation.seed + 1)
+    elif change == "prompt":
+        agent = bundle.agent(scenario)
+        bundle.agents[agent.agent_id] = agent.model_copy(
+            update={"prompt": agent.prompt + " Be brief."}
+        )
+    elif change == "world":
+        scenario.world["hours"] = "Closed today"
+    else:
+        reference.conversation.caller_turns[0].heard[0] = "Please reschedule."
+        store.save_conversation(reference)
+
+    model = FakeLLM(lambda _: "Updated.")
+    await latency_stage(config.model, config.benchmark, bundle, model, config.run_dir, "test", runs)
+    assert model.requests
 
 
 def test_speed_counts_tool_rounds_before_the_first_sentence() -> None:
